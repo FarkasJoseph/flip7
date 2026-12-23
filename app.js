@@ -95,8 +95,7 @@ function boardScreen() {
               <span class="who">${esc(p.name)}</span>
               ${p.id === game.dealer ? '<span class="tag">Dealer</span>' : ''}
               ${t > 0 && t === best ? '<span class="tag lead">Leading</span>' : ''}
-              ${roundNote(e)}
-              <span class="total">${t}</span>
+              <span class="end">${roundNote(e)}<span class="total">${t}</span></span>
               <span class="track">
                 <i class="bar" data-bar="${p.id}" style="width:${pct(t)}%"></i><i class="bar soon" style="width:${pct(points(e))}%"></i>
                 <i class="finish" style="left:${pct(game.target)}%"></i>
@@ -131,8 +130,8 @@ function overScreen() {
       ${tie ? '<button id="tiebreak" class="main" data-act="continue">Play a tiebreaker round</button>' : ''}
       <button id="again" class="${tie ? 'plain' : 'main'}" data-act="again">New game, same players</button>
       <div class="pair">
-        <button id="open-scores" class="plain" data-act="scores">Check or fix scores</button>
-        <button id="change" class="plain" data-act="new">Change players</button>
+        <button id="open-scores" class="plain" data-act="scores">Fix scores</button>
+        <button id="open-players" class="plain" data-act="players">Players & target</button>
       </div>
     </section>`;
 }
@@ -180,7 +179,7 @@ function entrySheet() {
     </header>
     ${typing ? `
       <label class="typed">Points this round
-        <input id="typed" type="number" inputmode="numeric" min="0" max="999" value="${d.typed ?? ''}">
+        <input id="typed" type="number" inputmode="numeric" min="0" max="999" enterkeyhint="done" value="${d.typed ?? ''}">
       </label>` : `
       <p class="sum">${d.nums.length || d.mods.length ? sum(d) : 'Tap the cards in front of them'}</p>
       <div class="grid">
@@ -223,7 +222,14 @@ function render() {
 
 // ---------- Actions ----------
 
+function addPlayer() {
+  const name = $('add-name').value.trim();
+  if (name) game.players.push({ id: newId(), name });
+  $('add-name').value = '';
+}
+
 function openEntry(id, round) {
+  sheet.scrollTop = 0;
   const saved = roundOf(round)[id];
   open = {
     kind: 'entry', id, round,
@@ -242,7 +248,7 @@ function saveEntry(entry) {
 }
 
 function newGame(started) {
-  game = { ...blank, players: game.players, target: game.target, started, rounds: [], now: {}, dealer: started ? after(game.dealer) : null };
+  game = { ...blank, players: game.players, target: game.target, started, rounds: [], now: {}, dealer: started ? game.dealer : null };
   editing = false;
 }
 
@@ -250,6 +256,7 @@ const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [.
 
 const actions = {
   start() {
+    addPlayer();
     game.started = true;
     game.dealer = game.players[0].id;
   },
@@ -258,9 +265,13 @@ const actions = {
     if (game.started && !confirm(`Remove ${p.name} and their ${total(game, id)} points?`)) return;
     if (game.dealer === id) game.dealer = after(id);
     game.players = game.players.filter((x) => x.id !== id);
+    if (!game.players.length) newGame(false);
   },
   players() { editing = true; },
-  back() { editing = false; },
+  back() {
+    addPlayer();
+    editing = false;
+  },
   new() {
     if (!isOver(game) && !confirm('End this game and clear its scores?')) return;
     newGame(false);
@@ -286,34 +297,59 @@ const actions = {
     open = null;
   },
   bust() { saveEntry({ nums: [], mods: [], bust: true, typed: null }); },
-  save() { saveEntry(open.typing ? { nums: [], mods: [], bust: false, typed: open.draft.typed ?? 0 } : open.draft); },
+  save() {
+    const { typed } = open.draft;
+    saveEntry(typed == null ? open.draft : { nums: [], mods: [], bust: false, typed });
+  },
 };
 
+// A double tap must not also press whatever button appears next in the same spot. Card taps are exempt.
+let lastPress = -Infinity;
+function isDoubleTap(act, time) {
+  if (act === 'num' || act === 'mod') return false;
+  const double = time - lastPress < 400;
+  lastPress = time;
+  return double;
+}
+
 document.addEventListener('click', (e) => {
-  if (e.target === sheet) open = null; // tap outside the sheet
-  else {
+  const fixed = open;
+  if (e.target === sheet) {
+    if (e.clientY >= sheet.getBoundingClientRect().top) return; // the sheet's own padding
+    open = null;
+  } else {
     const btn = e.target.closest('[data-act]');
-    if (!btn) return;
+    if (!btn || isDoubleTap(btn.dataset.act, e.timeStamp)) return;
     actions[btn.dataset.act](btn.dataset);
   }
   render();
   if (open?.typing) $('typed').focus();
+  if (open?.kind === 'scores' && fixed?.kind === 'entry') {
+    $(`fix-${fixed.round}-${fixed.id}`).scrollIntoView({ block: 'center', inline: 'center' });
+  }
 });
 
 document.addEventListener('submit', (e) => {
   e.preventDefault();
-  const name = $('add-name').value.trim();
-  if (!name) return;
-  game.players.push({ id: newId(), name });
+  addPlayer();
   render();
-  $('add-name').value = '';
   $('add-name').focus();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'typed' && e.key === 'Enter') $('save').click();
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'target') return;
+  if (Number(e.target.value) > 0) game.target = Math.round(Number(e.target.value));
+  e.target.value = game.target;
+  localStorage.setItem(KEY, JSON.stringify(game));
 });
 
 document.addEventListener('input', (e) => {
   const { id, value, dataset } = e.target;
   if (dataset.name && value.trim()) player(dataset.name).name = value.trim();
-  if (id === 'target' && Number(value) > 0) game.target = Math.round(Number(value));
   if (id === 'typed') {
     open.draft.typed = value === '' ? null : Math.min(999, Math.max(0, Math.round(Number(value))));
     sheet.querySelector('output').textContent = points(open.draft);
@@ -328,6 +364,14 @@ sheet.addEventListener('close', () => {
     open = null;
     render();
   }
+});
+
+// If the app is open twice (installed and in a tab), follow the copy that is being used.
+addEventListener('storage', (e) => {
+  if (e.key !== KEY) return;
+  game = load();
+  open = null;
+  render();
 });
 
 // Keep the screen on while a game is showing.

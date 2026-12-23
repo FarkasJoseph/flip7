@@ -26,5 +26,8 @@ export function standings(game) {
 
 // The game ends at the end of a round in which someone has reached the target.
 // continuedAt is the round count at which the players chose to play on after a tie.
-export const isOver = (game) =>
-  game.rounds.length !== game.continuedAt && standings(game)[0]?.total >= game.target;
+export function isOver(game) {
+  const [first, second] = standings(game);
+  const breakingTie = game.rounds.length === game.continuedAt && second?.rank === 1;
+  return first?.total >= game.target && !breakingTie;
+}
